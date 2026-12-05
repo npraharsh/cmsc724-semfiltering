@@ -37,6 +37,12 @@ class OllamaClient:
             raise OllamaError(
                 "Could not reach Ollama at " + url + ": " + str(error.reason)
             ) from error
+        except (TimeoutError, ConnectionError) as error:
+            # A slow CPU-only model can exceed the timeout; report it the
+            # same way as other Ollama problems so callers can retry.
+            raise OllamaError(
+                "Ollama request to " + url + " failed: " + repr(error)
+            ) from error
 
         return json.loads(raw)
 
@@ -79,6 +85,15 @@ class OllamaClient:
             "seconds": seconds,
             "load_seconds": (data.get("load_duration", 0) or 0) / 1e9,
         }
+
+    def unload(self, model):
+        """Ask Ollama to free a model's memory (does not delete the model).
+
+        On a machine with little RAM, keeping the small and large model
+        loaded at the same time causes swapping, so long jobs unload one
+        before using the other.
+        """
+        self._post("/api/generate", {"model": model, "keep_alive": 0})
 
     def embed(self, model, texts):
         """Embed a list of strings. Returns (list of vectors, info dict)."""
