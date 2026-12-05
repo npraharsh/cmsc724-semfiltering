@@ -1,15 +1,25 @@
 services:
   db:
-    image: pgvector/pgvector:pg17
+    build: .
+    image: cmsc724-semfilter-db:latest
     container_name: cmsc724-project-db
     environment:
       POSTGRES_USER: postgres
       POSTGRES_PASSWORD: postgres
       POSTGRES_DB: semantic_filter
+      # Ollama runs on the host (Windows), not in Docker.
+      SEMFILTER_OLLAMA_URL: http://host.docker.internal:11434
     ports:
       - "127.0.0.1:5433:5432"
+    extra_hosts:
+      # Docker Desktop already provides this name; this line makes it work
+      # on Linux Docker too.
+      - "host.docker.internal:host-gateway"
     volumes:
       - cmsc724_project_data:/var/lib/postgresql/data
+      # The Python package, mounted read-only. Edits on the host are picked
+      # up by new database sessions (reconnect after changing code).
+      - ./semfilter:/opt/semfilter/semfilter:ro
 
 volumes:
   cmsc724_project_data:
