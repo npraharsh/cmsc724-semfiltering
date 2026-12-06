@@ -1,4 +1,5 @@
-psycopg[binary]
-sentence-transformers
-numpy
-requests
+# The semfilter package itself uses only the Python standard library.
+# These are for the scripts, experiments, figures and tests.
+psycopg[binary]>=3.1
+matplotlib>=3.8
+pytest>=8

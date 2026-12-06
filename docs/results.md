@@ -1,0 +1,223 @@
+# Results
+
+Every number below is either **REPLAYED** (saved model answers fed
+through the routing code, all 800 test rows) or **LIVE** (real SQL queries,
+smaller slice). [experiments.md](experiments.md) explains both. The CSVs
+are in `experiments/results/` and the figures in
+`experiments/results/figures/`.
+
+Setup: Windows 10 laptop, Intel i5-8250U (4 cores), 8 GB RAM, no GPU used,
+Ollama 0.40.21. `llama3.2:3b` took about 6 s per call, `llama3:latest`
+about 22 s on short texts and about 50 s on IMDB reviews.
+
+## 1. Tier 1: embeddings alone
+
+![Tier 1 coverage](../experiments/results/figures/tier1_coverage.png)
+
+Thresholds were fit on dev for 0.95 precision. "Coverage" is the share of
+test rows Tier 1 decides on its own.
+
+| dataset | raw: coverage | raw: test precision | contrastive: coverage | contrastive: test precision |
+|---|---:|---:|---:|---:|
+| imdb | 0% | – | 22% | 0.80 |
+| ag_news | 9.5% | 0.95 | 71% | 0.94 |
+| emotion | 0% | – | 31% | 0.90 |
+| sms_spam | 49% | 0.97 | 58.5% | 0.92 |
+
+* The **contrastive score** (similarity to the predicate minus similarity
+  to its negation) won on all four datasets and was used everywhere.
+  The raw score could not decide a single IMDB or Emotion row at 0.95
+  precision. This matches what the checkpoint saw: raw similarity measures
+  topic, not whether the text *agrees* with the predicate.
+* Test precision is **below the 0.95 target** on three datasets, and well
+  below it on IMDB (0.80). The dev sets are small (100 rows), so a
+  threshold that is exactly right on dev is often a bit too loose on test.
+* For AG News and Emotion, the "negated" predicates the large model wrote
+  are really *contrasts* ("about politics", "expressing despair"), not
+  negations ("not about sports", "not expressing joy"). They worked, but
+  they are not what the design describes.
+
+## 2. Tier 2: is the small model's confidence trustworthy?
+
+![Reliability](../experiments/results/figures/reliability.png)
+
+On each dataset we fit a confidence threshold on dev so that the answers the
+small model keeps are at least 90% accurate.
+
+| dataset | method | small accuracy (test) | ECE (test) | threshold | kept on test | kept accuracy (test) |
+|---|---|---:|---:|---:|---:|---:|
+| imdb | logprob | 0.70 | 0.09 | 0.948 | 14% | 0.93 |
+| imdb | verbalized | 0.76 | 0.09 | always escalate | 0% | – |
+| ag_news | logprob | 0.79 | 0.18 | 0.990 | 60% | 0.96 |
+| ag_news | verbalized | 0.73 | 0.11 | 0.90 | 28% | 0.98 |
+| emotion | logprob | 0.70 | 0.18 | 0.976 | 36% | 0.87 |
+| emotion | verbalized | 0.69 | 0.11 | always escalate | 0% | – |
+| sms_spam | logprob | 0.63 | 0.09 | 0.762 | 47% | **0.72** |
+| sms_spam | verbalized | 0.68 | 0.10 | 0.95 | 6% | 1.00 |
+
+* **Log-prob confidence is over-confident**, especially on AG News and
+  Emotion (stated ~0.95, actual ~0.75). Verbalized confidence has a smaller
+  calibration error (ECE), but it is coarse. Of 1,200 answers, 887 say
+  `CONFIDENCE: 80`, and almost all the rest say 90, 100 or 0. So there are
+  only a few possible thresholds. For IMDB and
+  Emotion, no verbalized threshold reached 90% on dev, so every row is
+  escalated.
+* On SMS Spam the logprob threshold did **not** carry over from dev to
+  test: kept accuracy dropped from 0.90 to 0.72. That costs F1 in the full
+  cascade (see below).
+
+![Threshold sweep](../experiments/results/figures/threshold_sweep.png)
+
+The sweep (REPLAYED, `small → large`, one threshold for all datasets) shows
+the trade-off directly. Log-probs give a smooth curve, so you can choose any
+point. Verbalized confidence jumps from escalating 7% to escalating 81% with
+nothing in between. At the same share escalated, log-probs are as good as or
+better than verbalized everywhere except at very low escalation.
+
+## 3. Ablations: which tiers are worth it? (REPLAYED, 800 test rows)
+
+![Cost vs F1](../experiments/results/figures/cost_vs_f1.png)
+
+| plan | confidence | F1 | accuracy | Tier 1 / 2 / 3 decided | LLM calls | est. cost vs large | model time vs large |
+|---|---|---:|---:|---|---:|---:|---:|
+| large | – | 0.779 | 0.846 | 0 / 0 / 800 | 800 | 1.00 | 1.00 |
+| small | logprob | 0.579 | 0.709 | 0 / 800 / 0 | 800 | 0.33 | 0.17 |
+| small | verbalized | 0.603 | 0.715 | 0 / 800 / 0 | 800 | 0.41 | 0.24 |
+| small_large | logprob | 0.753 | 0.825 | 0 / 313 / 487 | 1287 | 1.04 | 0.83 |
+| small_large | verbalized | 0.778 | 0.846 | 0 / 68 / 732 | 1532 | 1.35 | 1.17 |
+| tier1_large | – | 0.775 | 0.845 | 365 / 0 / 435 | 435 | 0.64 | 0.60 |
+| tier1_small | logprob | 0.645 | 0.759 | 365 / 435 / 0 | 435 | 0.21 | 0.11 |
+| tier1_small | verbalized | 0.665 | 0.770 | 365 / 435 / 0 | 435 | 0.25 | 0.14 |
+| **full** | logprob | 0.765 | 0.836 | 365 / 114 / 321 | 756 | 0.74 | 0.58 |
+| **full** | verbalized | 0.773 | 0.844 | 365 / 16 / 419 | 854 | 0.87 | 0.73 |
+
+![Tier mix](../experiments/results/figures/tier_mix.png)
+
+What we take from this:
+
+1. **The cascade works, but Tier 1 does most of the work.** Tier 1 decides
+   46% of rows with no LLM call and loses only 0.004 F1 (`tier1_large`).
+2. **The small model barely pays for itself.** Adding it between Tier 1
+   and the large model (`full` vs `tier1_large`) lowers F1 by 0.010 and
+   *raises* the estimated cost (0.74 vs 0.64), because the small model is
+   called on all 435 rows Tier 1 passes on, and 74% of them then go to the
+   large model anyway. It does lower *model time* slightly (0.58 vs 0.60),
+   because a small-model call is about 4-8× faster than a large one.
+3. **Without Tier 1, the small model makes things worse.** `small → large`
+   costs more than large-only and has lower F1.
+4. **The small model alone is not good enough** for these predicates
+   (F1 0.58-0.60 vs 0.78).
+5. Per dataset, the saving depends heavily on how well Tier 1 works. With
+   the full cascade (logprob), AG News costs 0.27× large-only with F1 0.875
+   (vs 0.893). IMDB costs 1.01× (long reviews make every small-model call
+   expensive and Tier 1 decides only 22%) with F1 0.85 (vs 0.87).
+
+## 4. LIVE: the real SQL function (80-row slice)
+
+LIVE: real `SELECT ... sem_filter(...)` queries on the first 20 test rows
+of each dataset (80 rows). Wall-clock time includes PostgreSQL, PL/Python,
+HTTP and model loading. Logprob confidence. CSV: `live_runs.csv`.
+
+| config | what | wall time | per row | small / large calls | Tier 1 / 2 / 3 decided | F1 | accuracy | est. cost vs large_row |
+|---|---|---:|---:|---|---|---:|---:|---:|
+| `large_row` | large model on every row | 1,452 s | 18.1 s | 0 / 80 | 0 / 0 / 80 | 0.750 | 0.800 | 1.00 |
+| `full_row` | full cascade, cold cache | **1,913 s** | 23.9 s | 48 / 34 | 32 / 14 / 34 | 0.754 | 0.812 | 0.68 |
+| `full_row_warm` | same query again, warm cache | **1.6 s** | 0.02 s | 0 / 0 | 32 / 14 / 34 | 0.754 | 0.812 | 0.00 |
+| `full_batch8` | `sem_filter_batch`, full cascade, 8 per prompt | 1,077 s | 13.5 s | 7 / 5 prompts | 32 / 27 / 21 | 0.657 | 0.713 | 0.41 |
+
+**The cascade was slower than large-only on this laptop.** This is the
+most important negative result. The live cascade made 58% fewer
+large-model calls and its estimated token cost was 0.68× large-only, with
+the same F1. But it took **32% longer** in wall-clock time. In the row-by-row
+query the two models take turns (small, large, small, ...), and together
+they need more than our 8 GB of RAM, so Ollama keeps swapping them:
+
+| | alone (collection runs) | inside the live cascade |
+|---|---:|---:|
+| small-model call | ~4-6 s | 13.8 s average |
+| large-model call | 18 s (`large_row`) | 36.8 s average, up to 180 s |
+
+The replayed "model time vs large-only" of 0.58 assumes each call runs at
+full speed, which is not true here. On a machine that can keep both models
+loaded (more RAM, or a GPU), we would expect the live numbers to approach
+the replayed ones, but **we did not test that**.
+
+**Caching works as intended.** Running the same query again took 1.6 s
+instead of 1,913 s, with no model calls, and returned identical answers.
+
+**Batching helps wall time only for the cascade, and it hurts accuracy.**
+
+![Batching](../experiments/results/figures/batching.png)
+
+* Small model only (cache off): batch sizes 1, 4, 8, 16 took 3.6, 3.7,
+  3.7, 4.1 s per row. **No speed-up.** On CPU the time is spent reading
+  the prompt, and a batched prompt contains the same texts. Fewer calls only
+  saves the fixed per-call overhead, which is small here. Accuracy fell from
+  0.74 (batch 1) to 0.61, 0.60 and 0.55 as more texts shared one prompt.
+* Full cascade with batch size 8: 1,077 s, which is 26% faster than
+  large-only and 44% faster than the row-by-row cascade. That is mostly
+  because `sem_filter_batch` runs all small-model work before any
+  large-model work, so the models are not swapped back and forth. But F1
+  dropped to 0.657. The batched small model's answers and confidences differ
+  from the single-prompt ones the thresholds were calibrated on, so Tier 2
+  kept almost twice as many rows (27 vs 14), and overall accuracy fell
+  from 0.81 to 0.71. Batched prompts would need their own calibration.
+
+All live numbers come from one run on 80 rows. Expect differences of
+several percent between runs.
+
+## 5. Query planner and `COST 10000`
+
+LIVE, 40 SMS Spam test rows, small model only, answers already cached (so
+the counts are exact and the run is quick). "Calls" counts how many times
+PostgreSQL invoked `sem_filter`, read from `sf_decisions`. Plans are in
+`experiments/results/planner_explain.txt`.
+
+| experiment | query | `sem_filter` calls | rows returned |
+|---|---|---:|---:|
+| order | `WHERE sem_filter(...) AND length(text) < 80`, `COST 10000` | **19** | 3 |
+| order | same query, function changed to `COST 1` | 40 | 3 |
+| limit | no `LIMIT` | 40 | 21 |
+| limit | `LIMIT 3` | **7** | 3 |
+| join | plain join with a 3-row table | 40 | 1 |
+| join | join first in a `MATERIALIZED` CTE | **3** | 1 |
+
+* **COST changes the order inside one WHERE clause.** With `COST 10000`,
+  PostgreSQL checks the cheap `length()` condition first and calls
+  `sem_filter` only on the 19 short rows. With `COST 1` it calls
+  `sem_filter` first on all 40. Same answer, about half the LLM work.
+* **LIMIT stops early.** The executor stops pulling rows once it has 3
+  results, so `sem_filter` ran 7 times instead of 40.
+* **COST does *not* move `sem_filter` after a join.** PostgreSQL pushes
+  the `sem_filter` condition down to the scan of `sf_items`, below the
+  join. It judged all 40 rows even though only 3 could survive the join.
+  This is normal for PostgreSQL: it always applies a table's own conditions
+  where it scans that table. To make the join happen first we had to
+  rewrite the query with a `MATERIALIZED` CTE, which cut the calls from 40
+  to 3. A real system would need the planner to treat expensive predicates
+  specially (as in the "predicate migration" line of work); stock
+  PostgreSQL does not.
+
+## Limitations
+
+* **Small samples.** 100 dev and 200 test rows per dataset. Thresholds fit
+  on 100 rows are noisy; differences of 0.01-0.02 F1 between plans are
+  within noise.
+* **One machine, CPU only.** All timings come from one laptop. With a GPU
+  the large model would be much faster and the time ratios would change.
+* **Made-up prices.** The cost column uses assumed per-token prices. The
+  model-time column is measured, but only on our hardware.
+* **Replay ignores overhead.** Replayed "model time" is just the time
+  Ollama reported for generation. The live runs include database, HTTP and
+  model-loading time.
+* **The baseline is not perfect.** The large model gets F1 0.47 on
+  Emotion. It misses many "joy" texts and calls some non-joy texts joyful.
+  The cascade copies the large model's mistakes, so on that dataset no
+  plan can do much better.
+* **Contrast predicates.** Two of the four negated predicates are
+  contrasts, not negations (section 1).
+* **Fixed prompts.** We tried one prompt per method and did not tune them.
+  Batched prompts are a different prompt and can give different answers
+  from single prompts (section 4).
+* **Not tested:** concurrent sessions calling `sem_filter` at the same
+  time, very large tables, other embedding models, and GPU inference.

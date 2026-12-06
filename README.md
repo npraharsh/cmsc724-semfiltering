@@ -2,241 +2,199 @@
 
 CMSC724 – Database Management Systems
 
-## Project Overview
+`sem_filter(text, predicate)` is a SQL function that returns TRUE if a
+piece of text satisfies a plain-English predicate:
 
-This project investigates semantic filtering over text stored in PostgreSQL through a proposed three-tier architecture. Given a review and a natural-language predicate, the eventual `sem_filter()` operator should return whether the review satisfies that predicate.
+```sql
+SELECT id, text
+FROM sf_items
+WHERE sem_filter(text, 'The message is spam, such as an advertisement, prize offer, or scam.');
+```
 
-The proposed tiers are:
+It runs inside PostgreSQL (PL/Python) and answers each row with a three-tier
+**cascade**, so the expensive model is only used when the cheap ones are not
+sure:
 
-1. **Tier 1 — Embeddings + pgvector:** Compute cosine similarity, then use calibrated thresholds to accept or reject sufficiently clear cases.
-2. **Tier 2 — Small LLM:** Use Llama 3.2 (3B) through Ollama to classify cases not resolved by Tier 1.
-3. **Tier 3 — Larger LLM:** Use Llama 3 (8B) through Ollama for cases escalated from Tier 2.
+1. **Tier 1: embeddings + pgvector.** A similarity score with calibrated
+   accept/reject thresholds. No LLM call.
+2. **Tier 2: small LLM** (`llama3.2:3b` via Ollama) plus a confidence
+   score. Rows below the calibrated confidence threshold move on.
+3. **Tier 3: large LLM** (`llama3:latest`, 8B). Its answer is final.
 
-Future work includes confidence calibration, batching, caching, PostgreSQL PL/Python integration, and query-planner experiments.
+It also has an answer cache, a batched version (`sem_filter_batch`) and
+per-session settings (`SET semfilter.tiers = 'full'`, ...).
 
-## Current Implementation (Intermediate Checkpoint)
+* How it works: [docs/architecture.md](docs/architecture.md)
+* What we measured and how: [docs/experiments.md](docs/experiments.md)
+* All results and what they mean: [docs/results.md](docs/results.md)
 
-The repository currently includes:
+## Main results
 
-- PostgreSQL 17 in Docker with the pgvector extension and five sample movie reviews.
-- 384-dimensional review embeddings generated using `all-MiniLM-L6-v2` and stored with pgvector.
-- Cosine similarity queries using PostgreSQL's `<=>` operator.
-- A small-LLM Boolean classifier (`llama3.2:3b`).
-- A larger-LLM Boolean classifier (`llama3:latest`).
-- A Python integration pipeline that computes similarity, calls Tier 2, and **diagnostically** escalates review ID 4 to Tier 3.
-- CSV exports recording similarity scores, classifications, routing decisions, and measured request times.
+All numbers are on 800 test rows (200 from each of IMDB, AG News, Emotion
+and SMS Spam). **REPLAYED** means each model answered each row once and we
+ran the saved answers through the same routing code the SQL function uses.
+**LIVE** means real SQL queries on a smaller slice. See
+[docs/experiments.md](docs/experiments.md#two-kinds-of-numbers-replayed-and-live).
 
-**Current limitations:** Tier 1 thresholds have not been calibrated, so Tier 1 makes **no final classifications** and all five reviews proceed to Tier 2. Review ID 4 is escalated using a hardcoded diagnostic rule, **not** model confidence. The prototype runs as Python scripts; it is **not yet** a PostgreSQL PL/Python `sem_filter()` function. We have not demonstrated lower inference costs or improved classification accuracy.
+| plan (REPLAYED, logprob confidence) | F1 | rows decided by Tier 1 / 2 / 3 | est. cost vs large-only | model time vs large-only |
+|---|---:|---|---:|---:|
+| large only (baseline) | 0.779 | 0 / 0 / 800 | 1.00 | 1.00 |
+| small only | 0.579 | 0 / 800 / 0 | 0.33 | 0.17 |
+| small → large | 0.753 | 0 / 313 / 487 | 1.04 | 0.83 |
+| tier1 → large | 0.775 | 365 / 0 / 435 | 0.64 | 0.60 |
+| **full cascade** | **0.765** | 365 / 114 / 321 | **0.74** | **0.58** |
 
-## Repository Structure
+What this says, honestly:
+
+* In the replay, the full cascade keeps F1 within 0.014 of large-only
+  while cutting estimated cost by about a quarter and model time by about
+  40%. The live runs below did **not** show the time saving on our laptop.
+* **Most of the saving comes from Tier 1, not from the small model.**
+  `tier1 → large` (no small model) has higher F1 than the full cascade and
+  is even cheaper by our token-price estimate. The small model only pays off
+  in model *time*, because it is much faster per call than the large one.
+* `small → large` without Tier 1 costs **more** than large-only: the small
+  model runs on every row, and 61% of rows go to the large model anyway.
+* The small model's confidence is often over-confident (ECE up to 0.22),
+  and on SMS Spam the Tier 2 threshold fit on dev did not reach its accuracy
+  target on test (0.72 vs 0.90). Tier 1 also missed its 0.95 precision
+  target on test for IMDB (0.80).
+* Verbalized confidence ("CONFIDENCE: 0-100") gave slightly higher F1 than
+  token log-probabilities in the full cascade (0.773 vs 0.765), but only
+  because it escalated many more rows: its threshold was "always escalate"
+  for two of the four datasets.
+* The "cost" column uses assumed token prices (see
+  [docs/experiments.md](docs/experiments.md)); only the ratio matters. The
+  "model time" column is measured on our CPU and does not depend on prices.
+
+LIVE results (80-row slice, real SQL queries, see
+[docs/results.md](docs/results.md)):
+
+* **On our 8 GB CPU laptop the live cascade was 32% *slower* than
+  large-only** (1,913 s vs 1,452 s), even though it made 58% fewer
+  large-model calls and had the same F1. Row-by-row, the two models take
+  turns and do not fit in RAM together, so every call pays for swapping.
+  The replayed time savings assume a machine that can keep both loaded;
+  we did not test one.
+* The answer cache works: the same query again took 1.6 s instead of
+  1,913 s.
+* Batching did not speed up the small model on CPU, and accuracy fell as
+  the batch size grew. The batched full cascade was 26% faster than
+  large-only, but its F1 dropped from 0.75 to 0.66.
+* `COST 10000` makes PostgreSQL run cheap conditions in the same `WHERE`
+  clause first (19 instead of 40 `sem_filter` calls), and `LIMIT` stops
+  early. But PostgreSQL still runs `sem_filter` *before* a join that would
+  remove most rows. Only rewriting the query fixed that (40 → 3 calls).
+
+## Repository layout
 
 ```text
-cmsc724-semfiltering/
-├── README.md
-├── .gitignore
-├── docker-compose.yml
-├── requirements.txt
-├── sql/
-│   └── setup.sql
-├── src/
-│   ├── embeddings.py
-│   ├── similarity.py
-│   ├── classifier.py
-│   ├── compare_models.py
-│   └── cascade.py
-└── experiments/
-    ├── cascade_results.csv
-    ├── cascade_results_run1.csv
-    ├── cascade_results_run2.csv
-    ├── model_comparison.csv
-    └── cascade_three_tier_results.csv
+semfilter/        Python package used by PostgreSQL (standard library only)
+sql/semfilter.sql tables + sem_filter / sem_filter_batch SQL functions
+scripts/          load_data.py (datasets -> PostgreSQL), smoke_ollama.py
+experiments/      collect, calibrate, replay, live, planner, plots, run_all
+experiments/logs/ saved model answers (answers.jsonl) and live run log
+experiments/results/  result CSVs and figures/
+data/             the fixed dev/test samples (CSV) and negated predicates
+tests/            pytest tests with a fake LLM (no Ollama or Docker needed)
+docs/             architecture, experiments, results
+prototype/        the earlier checkpoint scripts, kept for reference
 ```
 
-## Prerequisites
+## Setup (Windows PowerShell)
 
-- Docker Desktop (with the Docker engine running)
-- Python (developed using Python 3.13)
-- Git
-- Ollama (with its local service running)
+You need Docker Desktop (running), Python 3.11+, Git and
+[Ollama](https://ollama.com) (running).
 
-The commands below use **Windows PowerShell**. PostgreSQL runs in Docker, while the Ollama service runs separately on the host computer.
-
-## Setup Instructions
-
-### 1. Clone the repository
+### 1. Get the models
 
 ```powershell
-git clone https://github.com/npraharsh/cmsc724-semfiltering.git
-cd cmsc724-semfiltering
+ollama pull llama3.2:3b
+ollama pull llama3:latest
+ollama pull all-minilm
 ```
 
-### 2. Start PostgreSQL
+`all-minilm` is the embedding model (384 dimensions, about 45 MB).
 
-Make sure Docker Desktop is open and the engine is running.
-
-```powershell
-docker compose up -d
-docker ps
-```
-
-The Compose configuration starts the following local development database:
-
-- Container: `cmsc724-project-db`
-- Database: `semantic_filter`
-- Username: `postgres`
-- Password: `postgres`
-- Host port: `5433` (bound to `127.0.0.1`)
-
-The password is **only for local development**. Do not expose this database publicly or use these credentials for deployment. The named Docker volume preserves PostgreSQL data across container restarts.
-
-### 3. Initialize the database
-
-From the repository root, run:
-
-```powershell
-Get-Content sql/setup.sql | docker exec -i cmsc724-project-db psql -v ON_ERROR_STOP=1 -U postgres -d semantic_filter
-```
-
-This enables pgvector, creates the `reviews` table, and inserts five sample reviews if their text is not already present. The initialization is designed to avoid duplicating those example texts on normal sequential reruns.
-
-### 4. Set up Python dependencies
+### 2. Python environment
 
 ```powershell
 python -m venv .venv
 .\.venv\Scripts\Activate.ps1
 python -m pip install -r requirements.txt
+python scripts/smoke_ollama.py    # checks that Ollama answers
 ```
 
-### 5. Generate and verify embeddings
+### 3. Start PostgreSQL
 
 ```powershell
-python src/embeddings.py
+docker compose up -d --build
+docker ps
 ```
 
-The first run downloads `all-MiniLM-L6-v2` if necessary. Check that each review has a 384-dimensional embedding:
+This builds a small image on top of `pgvector/pgvector:pg17` that adds
+PL/Python, and starts the container `cmsc724-project-db` on
+`127.0.0.1:5433` (database `semantic_filter`, user/password
+`postgres`/`postgres`, local development only). The container reaches
+Ollama on your machine at `http://host.docker.internal:11434`.
+
+### 4. Create the functions and load the data
 
 ```powershell
-docker exec cmsc724-project-db psql -U postgres -d semantic_filter -c "SELECT id, vector_dims(embedding) AS dimensions FROM reviews ORDER BY id;"
+Get-Content sql/semfilter.sql | docker exec -i cmsc724-project-db psql -v ON_ERROR_STOP=1 -U postgres -d semantic_filter
+python scripts/load_data.py load
 ```
 
-### 6. Run the Tier 1 similarity search
+`load_data.py` uses the saved samples in `data/` if they exist (they are in
+the repo), loads them into `sf_items` and computes their embeddings with
+Ollama.
+
+### 5. Try it
 
 ```powershell
-python src/similarity.py
+docker exec -it cmsc724-project-db psql -U postgres -d semantic_filter
 ```
 
-The script ranks the reviews against the predicate **“The reviewer enjoyed the movie.”** Similarity is calculated as `1 - cosine_distance`, using pgvector's `<=>` operator. **A high similarity score does not necessarily mean the review satisfies the predicate.**
+```sql
+SET semfilter.tiers = 'small';          -- quick: small model only
+SELECT id, left(text, 60)
+FROM sf_items
+WHERE dataset = 'sms_spam' AND split = 'test'
+  AND id <= 1010                        -- only the first 10 test rows
+  AND sem_filter(text, (SELECT predicate FROM sf_datasets WHERE dataset = 'sms_spam'));
 
-### 7. Install and test the Ollama models
+SELECT * FROM sem_filter_settings();
+SELECT tier, count(*) FROM sf_decisions GROUP BY tier;
+```
 
-Install and launch Ollama, then run:
+For the full cascade, first fill `sf_thresholds` by running
+`python experiments/calibrate.py` (it uses the saved answers in
+`experiments/logs/`, so no new model calls except for embeddings), then
+`SET semfilter.tiers = 'full';`.
+
+### 6. Run the tests
 
 ```powershell
-ollama pull llama3.2:3b
-ollama pull llama3:latest
-ollama list
+python -m pytest
 ```
 
-Keep the Ollama service running. The Python classifier sends requests to `http://localhost:11434/api/generate`. The first request to a model may include significant model-loading overhead.
+The tests use a fake LLM and a fake PL/Python object, so they need neither
+Ollama nor Docker.
 
-### 8. Run the small-LLM classifier (Tier 2)
+### 7. Reproduce the experiments
 
 ```powershell
-python src/classifier.py
+python experiments/run_all.py --quick   # a check that everything runs (1-2 hours on CPU)
+python experiments/run_all.py           # the real thing (about a day on our CPU laptop)
 ```
 
-This retrieves reviews from PostgreSQL, classifies them with Llama 3.2 (3B), and displays Boolean predictions and request times.
+Every long step is resumable: stop it and run it again, and finished work is
+kept. See [docs/experiments.md](docs/experiments.md) for each step.
 
-### 9. Compare the small and larger models
+## Limitations
 
-```powershell
-python src/compare_models.py
-```
-
-This runs both Llama 3.2 (3B) and Llama 3 (8B) on the same five reviews and saves predictions and timing data to `experiments/model_comparison.csv`.
-
-**Note:** Re-running this script overwrites that CSV. Copy the file first if you want to preserve a previous run.
-
-### 10. Run the integrated three-tier diagnostic pipeline
-
-```powershell
-python src/cascade.py
-```
-
-The current pipeline performs the following steps:
-
-1. Generate an embedding for the natural-language predicate.
-2. Use pgvector to compute a similarity score for each review.
-3. Forward every review to the small LLM because Tier 1 thresholds are not calibrated.
-4. Explicitly escalate review **ID 4** to the larger LLM as a diagnostic test of Tier 3 routing.
-5. Use the Tier 3 result as the final classification for the escalated review and save the results to `experiments/cascade_three_tier_results.csv`.
-
-**This is diagnostic routing, not confidence-based escalation.** The selected review ID assumes the original five-row dataset with the same IDs. Re-running the pipeline overwrites its output CSV.
-
-## Preliminary Results
-
-All measurements below come from a small five-review prototype, not a controlled or statistically meaningful evaluation.
-
-### Tier 1: Similarity scores
-
-Predicate: **“The reviewer enjoyed the movie.”**
-
-| Review ID | Review description | Cosine similarity |
-|---|---|---:|
-| 1 | Absolutely loved movie | 0.4853 |
-| 2 | Worst movie ever | 0.3952 |
-| 3 | Interesting story, disappointing ending | 0.4830 |
-| 4 | Would recommend movie | 0.4835 |
-| 5 | Boring movie | 0.5217 |
-
-The negative review (ID 5) received the highest similarity score. This example illustrates why embedding similarity should not be treated as an uncalibrated Boolean classification.
-
-### Tier 2 vs. Tier 3: Independent model comparison
-
-| Review ID | Llama 3.2 (3B) | Llama 3 (8B) |
-|---|---|---|
-| 1 | TRUE | TRUE |
-| 2 | FALSE | FALSE |
-| 3 | FALSE | FALSE |
-| 4 | TRUE | FALSE |
-| 5 | FALSE | FALSE |
-
-The models agreed on **four of five** reviews. They disagreed on review 4, which says the reviewer would definitely recommend the movie. The disagreement is useful for qualitative analysis, but these examples are too few to establish general model accuracy.
-
-| Metric from one comparison run | Llama 3.2 (3B) | Llama 3 (8B) |
-|---|---:|---:|
-| Total Ollama request time (five reviews) | 38.506 s | 123.140 s |
-| Average request time excluding first call | 4.059 s | 7.662 s |
-
-The first requests may include model-loading overhead. These figures are **preliminary observations**, not controlled latency benchmarks.
-
-### Three-tier integration test
-
-| Metric | Observed |
-|---|---:|
-| Reviews processed | 5 |
-| Tier 1 final classifications | 0 |
-| Tier 2 LLM calls | 5 |
-| Tier 3 LLM calls | 1 |
-| Total LLM calls | 6 |
-| Tier 2 total request time | 54.732 s |
-| Tier 3 total request time | 91.439 s |
-| Total pipeline wall-clock time | 277.633 s |
-
-Review 4 was escalated for testing and returned `FALSE` from Tier 3, whereas Tier 2 returned `TRUE`. This confirms that the escalation path functions; it **does not** establish an accuracy improvement. Total pipeline time includes Python startup, embedding-model setup, database work, and LLM calls. The difference between wall-clock and Ollama request time should not be attributed entirely to database overhead.
-
-Additional experiment CSVs in `experiments/` record earlier Tier 1 → Tier 2 pipeline runs.
-
-## Remaining Work
-
-- Expand the evaluation set and establish predicate-specific ground-truth labels.
-- Calibrate vector-similarity thresholds and implement reliable Tier 1 acceptance and rejection.
-- Estimate small-LLM classification confidence and develop a confidence-based escalation policy.
-- Expose a SQL-callable `sem_filter()` function using PostgreSQL PL/Python.
-- Add batching and caching to reduce repeated LLM work.
-- Study PostgreSQL query planning, function cost estimates, and predicate ordering.
-- Run controlled ablations and measure precision, recall, F1, latency, LLM calls, and inference cost.
-
-## Current Status
-
-This repository contains an **intermediate research prototype** with functional embedding search, two LLM classifiers, and a diagnostic three-tier execution path. A fully calibrated, cost-saving PostgreSQL-native semantic filter remains future work.
+See [docs/results.md](docs/results.md#limitations) for the full list. In
+short: 200 test rows per dataset, one machine with no GPU, made-up token
+prices, two of the "negated predicates" are contrasts rather than true
+negations, and the large model itself is weak on the Emotion predicate
+(F1 0.47), so the cascade cannot do better than that there.
