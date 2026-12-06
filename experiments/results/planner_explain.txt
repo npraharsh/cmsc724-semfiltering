@@ -1,0 +1,107 @@
+=== order / cost_10000 ===
+SELECT id FROM sf_items WHERE id = ANY(ARRAY[1001,1002,1003,1004,1005,1006,1007,1008,1009,1010,1011,1012,1013,1014,1015,1016,1017,1018,1019,1020,1021,1022,1023,1024,1025,1026,1027,1028,1029,1030,1031,1032,1033,1034,1035,1036,1037,1038,1039,1040]) AND sem_filter(text, (SELECT predicate FROM sf_datasets WHERE dataset = 'sms_spam')) AND length(text) < 80
+Index Scan using sf_items_pkey on public.sf_items  (cost=8.45..1095.70 rows=4 width=4) (actual time=1.835..10.212 rows=3 loops=1)
+  Output: sf_items.id
+  Index Cond: (sf_items.id = ANY ('{1001,1002,1003,1004,1005,1006,1007,1008,1009,1010,1011,1012,1013,1014,1015,1016,1017,1018,1019,1020,1021,1022,1023,1024,1025,1026,1027,1028,1029,1030,1031,1032,1033,1034,1035,1036,1037,1038,1039,1040}'::integer[]))
+  Filter: ((length(sf_items.text) < 80) AND sem_filter(sf_items.text, (InitPlan 1).col1, NULL::vector))
+  Rows Removed by Filter: 37
+  InitPlan 1
+    ->  Index Scan using sf_datasets_pkey on public.sf_datasets  (cost=0.15..8.17 rows=1 width=32) (actual time=0.010..0.011 rows=1 loops=1)
+          Output: sf_datasets.predicate
+          Index Cond: (sf_datasets.dataset = 'sms_spam'::text)
+Planning Time: 0.275 ms
+Execution Time: 10.240 ms
+
+=== order / cost_1 ===
+SELECT id FROM sf_items WHERE id = ANY(ARRAY[1001,1002,1003,1004,1005,1006,1007,1008,1009,1010,1011,1012,1013,1014,1015,1016,1017,1018,1019,1020,1021,1022,1023,1024,1025,1026,1027,1028,1029,1030,1031,1032,1033,1034,1035,1036,1037,1038,1039,1040]) AND sem_filter(text, (SELECT predicate FROM sf_datasets WHERE dataset = 'sms_spam')) AND length(text) < 80
+Index Scan using sf_items_pkey on public.sf_items  (cost=8.45..95.80 rows=4 width=4) (actual time=2.470..12.656 rows=3 loops=1)
+  Output: sf_items.id
+  Index Cond: (sf_items.id = ANY ('{1001,1002,1003,1004,1005,1006,1007,1008,1009,1010,1011,1012,1013,1014,1015,1016,1017,1018,1019,1020,1021,1022,1023,1024,1025,1026,1027,1028,1029,1030,1031,1032,1033,1034,1035,1036,1037,1038,1039,1040}'::integer[]))
+  Filter: (sem_filter(sf_items.text, (InitPlan 1).col1, NULL::vector) AND (length(sf_items.text) < 80))
+  Rows Removed by Filter: 37
+  InitPlan 1
+    ->  Index Scan using sf_datasets_pkey on public.sf_datasets  (cost=0.15..8.17 rows=1 width=32) (actual time=0.008..0.009 rows=1 loops=1)
+          Output: sf_datasets.predicate
+          Index Cond: (sf_datasets.dataset = 'sms_spam'::text)
+Planning Time: 0.137 ms
+Execution Time: 12.678 ms
+
+=== limit / no_limit ===
+SELECT id FROM sf_items WHERE id = ANY(ARRAY[1001,1002,1003,1004,1005,1006,1007,1008,1009,1010,1011,1012,1013,1014,1015,1016,1017,1018,1019,1020,1021,1022,1023,1024,1025,1026,1027,1028,1029,1030,1031,1032,1033,1034,1035,1036,1037,1038,1039,1040]) AND sem_filter(text, (SELECT predicate FROM sf_datasets WHERE dataset = 'sms_spam'))
+Index Scan using sf_items_pkey on public.sf_items  (cost=8.45..1095.50 rows=13 width=4) (actual time=1.313..14.370 rows=21 loops=1)
+  Output: sf_items.id
+  Index Cond: (sf_items.id = ANY ('{1001,1002,1003,1004,1005,1006,1007,1008,1009,1010,1011,1012,1013,1014,1015,1016,1017,1018,1019,1020,1021,1022,1023,1024,1025,1026,1027,1028,1029,1030,1031,1032,1033,1034,1035,1036,1037,1038,1039,1040}'::integer[]))
+  Filter: sem_filter(sf_items.text, (InitPlan 1).col1, NULL::vector)
+  Rows Removed by Filter: 19
+  InitPlan 1
+    ->  Index Scan using sf_datasets_pkey on public.sf_datasets  (cost=0.15..8.17 rows=1 width=32) (actual time=0.011..0.012 rows=1 loops=1)
+          Output: sf_datasets.predicate
+          Index Cond: (sf_datasets.dataset = 'sms_spam'::text)
+Planning Time: 0.160 ms
+Execution Time: 14.421 ms
+
+=== limit / limit_3 ===
+SELECT id FROM sf_items WHERE id = ANY(ARRAY[1001,1002,1003,1004,1005,1006,1007,1008,1009,1010,1011,1012,1013,1014,1015,1016,1017,1018,1019,1020,1021,1022,1023,1024,1025,1026,1027,1028,1029,1030,1031,1032,1033,1034,1035,1036,1037,1038,1039,1040]) AND sem_filter(text, (SELECT predicate FROM sf_datasets WHERE dataset = 'sms_spam')) LIMIT 3
+Limit  (cost=8.45..259.30 rows=3 width=4) (actual time=1.793..3.262 rows=3 loops=1)
+  Output: sf_items.id
+  InitPlan 1
+    ->  Index Scan using sf_datasets_pkey on public.sf_datasets  (cost=0.15..8.17 rows=1 width=32) (actual time=0.008..0.009 rows=1 loops=1)
+          Output: sf_datasets.predicate
+          Index Cond: (sf_datasets.dataset = 'sms_spam'::text)
+  ->  Index Scan using sf_items_pkey on public.sf_items  (cost=0.28..1087.33 rows=13 width=4) (actual time=1.792..3.259 rows=3 loops=1)
+        Output: sf_items.id
+        Index Cond: (sf_items.id = ANY ('{1001,1002,1003,1004,1005,1006,1007,1008,1009,1010,1011,1012,1013,1014,1015,1016,1017,1018,1019,1020,1021,1022,1023,1024,1025,1026,1027,1028,1029,1030,1031,1032,1033,1034,1035,1036,1037,1038,1039,1040}'::integer[]))
+        Filter: sem_filter(sf_items.text, (InitPlan 1).col1, NULL::vector)
+        Rows Removed by Filter: 4
+Planning Time: 0.134 ms
+Execution Time: 3.287 ms
+
+=== join / plain_join ===
+SELECT i.id FROM sf_items i JOIN wanted w ON w.id = i.id WHERE i.id = ANY(ARRAY[1001,1002,1003,1004,1005,1006,1007,1008,1009,1010,1011,1012,1013,1014,1015,1016,1017,1018,1019,1020,1021,1022,1023,1024,1025,1026,1027,1028,1029,1030,1031,1032,1033,1034,1035,1036,1037,1038,1039,1040]) AND sem_filter(i.text, (SELECT predicate FROM sf_datasets WHERE dataset = 'sms_spam'))
+Hash Join  (cost=1095.66..1137.88 rows=28 width=4) (actual time=14.492..14.844 rows=1 loops=1)
+  Output: i.id
+  Inner Unique: true
+  Hash Cond: (w.id = i.id)
+  InitPlan 1
+    ->  Index Scan using sf_datasets_pkey on public.sf_datasets  (cost=0.15..8.17 rows=1 width=32) (actual time=0.013..0.014 rows=1 loops=1)
+          Output: sf_datasets.predicate
+          Index Cond: (sf_datasets.dataset = 'sms_spam'::text)
+  ->  Seq Scan on pg_temp.wanted w  (cost=0.00..35.50 rows=2550 width=4) (actual time=0.017..0.018 rows=3 loops=1)
+        Output: w.id
+  ->  Hash  (cost=1087.33..1087.33 rows=13 width=4) (actual time=14.033..14.033 rows=21 loops=1)
+        Output: i.id
+        Buckets: 1024  Batches: 1  Memory Usage: 9kB
+        ->  Index Scan using sf_items_pkey on public.sf_items i  (cost=0.28..1087.33 rows=13 width=4) (actual time=1.839..13.998 rows=21 loops=1)
+              Output: i.id
+              Index Cond: (i.id = ANY ('{1001,1002,1003,1004,1005,1006,1007,1008,1009,1010,1011,1012,1013,1014,1015,1016,1017,1018,1019,1020,1021,1022,1023,1024,1025,1026,1027,1028,1029,1030,1031,1032,1033,1034,1035,1036,1037,1038,1039,1040}'::integer[]))
+              Filter: sem_filter(i.text, (InitPlan 1).col1, NULL::vector)
+              Rows Removed by Filter: 19
+Planning Time: 2.844 ms
+Execution Time: 15.311 ms
+
+=== join / join_first_cte ===
+WITH joined AS MATERIALIZED (  SELECT i.id, i.text FROM sf_items i JOIN wanted w ON w.id = i.id   WHERE i.id = ANY(ARRAY[1001,1002,1003,1004,1005,1006,1007,1008,1009,1010,1011,1012,1013,1014,1015,1016,1017,1018,1019,1020,1021,1022,1023,1024,1025,1026,1027,1028,1029,1030,1031,1032,1033,1034,1035,1036,1037,1038,1039,1040])) SELECT id FROM joined WHERE sem_filter(text, (SELECT predicate FROM sf_datasets WHERE dataset = 'sms_spam'))
+CTE Scan on joined  (cost=138.22..2264.92 rows=28 width=4) (actual time=1.657..1.660 rows=1 loops=1)
+  Output: joined.id
+  Filter: sem_filter(joined.text, (InitPlan 2).col1, NULL::vector)
+  Rows Removed by Filter: 2
+  CTE joined
+    ->  Hash Join  (cost=87.83..130.05 rows=85 width=277) (actual time=0.071..0.079 rows=3 loops=1)
+          Output: i.id, i.text
+          Inner Unique: true
+          Hash Cond: (w.id = i.id)
+          ->  Seq Scan on pg_temp.wanted w  (cost=0.00..35.50 rows=2550 width=4) (actual time=0.009..0.012 rows=3 loops=1)
+                Output: w.id
+          ->  Hash  (cost=87.33..87.33 rows=40 width=277) (actual time=0.054..0.054 rows=40 loops=1)
+                Output: i.id, i.text
+                Buckets: 1024  Batches: 1  Memory Usage: 14kB
+                ->  Index Scan using sf_items_pkey on public.sf_items i  (cost=0.28..87.33 rows=40 width=277) (actual time=0.021..0.042 rows=40 loops=1)
+                      Output: i.id, i.text
+                      Index Cond: (i.id = ANY ('{1001,1002,1003,1004,1005,1006,1007,1008,1009,1010,1011,1012,1013,1014,1015,1016,1017,1018,1019,1020,1021,1022,1023,1024,1025,1026,1027,1028,1029,1030,1031,1032,1033,1034,1035,1036,1037,1038,1039,1040}'::integer[]))
+  InitPlan 2
+    ->  Index Scan using sf_datasets_pkey on public.sf_datasets  (cost=0.15..8.17 rows=1 width=32) (actual time=0.024..0.025 rows=1 loops=1)
+          Output: sf_datasets.predicate
+          Index Cond: (sf_datasets.dataset = 'sms_spam'::text)
+Planning Time: 1.763 ms
+Execution Time: 1.911 ms
+

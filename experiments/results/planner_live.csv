@@ -1,0 +1,7 @@
+source,experiment,config,sem_filter_invocations,llm_calls_in_explain_run,rows_returned,explain_execution_ms
+live,order,cost_10000,19,0,3,10.24
+live,order,cost_1,40,0,3,12.678
+live,limit,no_limit,40,0,21,14.421
+live,limit,limit_3,7,0,3,3.287
+live,join,plain_join,40,0,1,15.311
+live,join,join_first_cte,3,0,1,1.911

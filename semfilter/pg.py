@@ -248,7 +248,10 @@ def make_judge(plpy, GD, settings, client, tier, model, method, predicate, texts
         """,
         ["text", "text", "bool", "text", "text", "float8"],
     )
-    predicate_hash = md5(predicate)
+    cache_key = predicate
+    if settings["cache_namespace"]:
+        cache_key = settings["cache_namespace"] + "|" + predicate
+    predicate_hash = md5(cache_key)
     batch_size = settings["batch_size"] if batched else 1
 
     def judge(indexes):

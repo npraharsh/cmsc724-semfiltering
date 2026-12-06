@@ -31,6 +31,11 @@ DEFAULTS = {
     # Reuse earlier model answers stored in sf_answer_cache.
     "use_cache": True,
 
+    # Cache entries are keyed by this namespace too. A new namespace gives
+    # an empty ("cold") cache without deleting anything, which is how the
+    # cold/warm cache experiment works.
+    "cache_namespace": "",
+
     # How many texts go into one LLM prompt in sem_filter_batch().
     "batch_size": 8,
 

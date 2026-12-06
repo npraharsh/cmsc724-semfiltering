@@ -13,7 +13,7 @@ DATA_DIR = ROOT / "data"
 LOG_PATH = ROOT / "experiments" / "logs" / "answers.jsonl"
 NEGATIONS_PATH = DATA_DIR / "negated_predicates.json"
 RESULTS_DIR = ROOT / "experiments" / "results"
-DSN = "host=localhost port=5433 dbname=semantic_filter user=postgres password=postgres"
+DSN = "host=127.0.0.1 port=5433 dbname=semantic_filter user=postgres password=postgres"
 
 DATASET_NAMES = ["imdb", "ag_news", "emotion", "sms_spam"]
 

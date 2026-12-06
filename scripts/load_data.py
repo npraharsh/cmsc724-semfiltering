@@ -275,7 +275,7 @@ def command_load(dsn):
             print(dataset.ljust(10), split.ljust(5), str(rows).rjust(5), str(positives).rjust(5), str(embedded).rjust(9))
 
 
-DEFAULT_DSN = "host=localhost port=5433 dbname=semantic_filter user=postgres password=postgres"
+DEFAULT_DSN = "host=127.0.0.1 port=5433 dbname=semantic_filter user=postgres password=postgres"
 
 
 def main():
