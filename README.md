@@ -30,7 +30,7 @@ per-session settings (`SET semfilter.tiers = 'full'`, ...).
 
 ## Main results
 
-All numbers are on 800 test rows (200 from each of IMDB, AG News, Emotion
+Replayed results are based on 800 test rows (200 from each of IMDB, AG News, Emotion
 and SMS Spam). **REPLAYED** means each model answered each row once and we
 ran the saved answers through the same routing code the SQL function uses.
 **LIVE** means real SQL queries on a smaller slice. See
@@ -44,11 +44,11 @@ ran the saved answers through the same routing code the SQL function uses.
 | tier1 → large | 0.775 | 365 / 0 / 435 | 0.64 | 0.60 |
 | **full cascade** | **0.765** | 365 / 114 / 321 | **0.74** | **0.58** |
 
-What this says, honestly:
+Findings from the replayed experiments:
 
 * In the replay, the full cascade keeps F1 within 0.014 of large-only
   while cutting estimated cost by about a quarter and model time by about
-  40%. The live runs below did **not** show the time saving on our laptop.
+  40%. The live experiments below show how hardware affects query execution time.
 * **Most of the saving comes from Tier 1, not from the small model.**
   `tier1 → large` (no small model) has higher F1 than the full cascade and
   is even cheaper by our token-price estimate. The small model only pays off
@@ -70,17 +70,22 @@ What this says, honestly:
 LIVE results (80-row slice, real SQL queries, see
 [docs/results.md](docs/results.md)):
 
-* **On our 8 GB CPU laptop the live cascade was 32% *slower* than
-  large-only** (1,913 s vs 1,452 s), even though it made 58% fewer
-  large-model calls and had the same F1. Row-by-row, the two models take
-  turns and do not fit in RAM together, so every call pays for swapping.
-  The replayed time savings assume a machine that can keep both loaded;
-  we did not test one.
-* The answer cache works: the same query again took 1.6 s instead of
-  1,913 s.
-* Batching did not speed up the small model on CPU, and accuracy fell as
-  the batch size grew. The batched full cascade was 26% faster than
-  large-only, but its F1 dropped from 0.75 to 0.66.
+* On the original 8 GB CPU laptop, the full cascade took 1,913 s compared
+  to 1,452 s for the large LLM alone (32% longer). We suspect that repeatedly
+  loading and unloading the LLMs contributed to the increased execution time.
+* On the second laptop (reported 16 GB RAM), the full cascade took 43.51 s
+  compared to 114.68 s for the large LLM alone. Query execution time
+  decreased by 62.1% and estimated inference costs decreased by 31.1%.
+  Both configurations achieved 81.25% classification accuracy. F1 scores
+  were 0.754 for the full cascade and 0.762 for the large LLM alone.
+  Large LLM calls decreased from 80 to 35.
+* Caching reduced execution time for the repeated query from 43.51 s to
+  0.27 s without additional model calls.
+* Batching reduced execution time to 34.84 s, but F1 decreased to 0.657.
+* These results suggest that the hardware environment can affect the
+  efficiency of semantic filtering. We have not isolated the effect of RAM
+  from other hardware differences.
+
 * `COST 10000` makes PostgreSQL run cheap conditions in the same `WHERE`
   clause first (19 instead of 40 `sem_filter` calls), and `LIMIT` stops
   early. But PostgreSQL still runs `sem_filter` *before* a join that would
@@ -134,8 +139,7 @@ docker ps
 
 This builds a small image on top of `pgvector/pgvector:pg17` that adds
 PL/Python, and starts the container `cmsc724-project-db` on
-`127.0.0.1:5433` (database `semantic_filter`, user/password
-`postgres`/`postgres`, local development only). The container reaches
+`127.0.0.1:5433` (database `semantic_filter`; see the local Docker Compose configuration). The container reaches
 Ollama on your machine at `http://host.docker.internal:11434`.
 
 ### 4. Create the functions and load the data
@@ -194,7 +198,7 @@ kept. See [docs/experiments.md](docs/experiments.md) for each step.
 ## Limitations
 
 See [docs/results.md](docs/results.md#limitations) for the full list. In
-short: 200 test rows per dataset, one machine with no GPU, made-up token
+short: 200 test rows per dataset, two machines with different hardware and one live run per configuration, assumed token
 prices, two of the "negated predicates" are contrasts rather than true
 negations, and the large model itself is weak on the Emotion predicate
 (F1 0.47), so the cascade cannot do better than that there.
