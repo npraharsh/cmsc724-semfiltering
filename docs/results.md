@@ -6,7 +6,7 @@ smaller slice). [experiments.md](experiments.md) explains both. The CSVs
 are in `experiments/results/` and the figures in
 `experiments/results/figures/`.
 
-Setup: Windows 10 laptop, Intel i5-8250U (4 cores), 8 GB RAM, no GPU used,
+Original setup: Windows 10 laptop, Intel i5-8250U (4 cores), 8 GB RAM, no GPU used,
 Ollama 0.40.21. `llama3.2:3b` took about 6 s per call, `llama3:latest`
 about 22 s on short texts and about 50 s on IMDB reviews.
 
@@ -114,9 +114,15 @@ What we take from this:
 
 ## 4. LIVE: the real SQL function (80-row slice)
 
+We evaluated query execution on two laptops. The original results are
+retained below, followed by the December 7 experiments on the second machine.
+
+### 4.1 Original 8 GB laptop
+
 LIVE: real `SELECT ... sem_filter(...)` queries on the first 20 test rows
 of each dataset (80 rows). Wall-clock time includes PostgreSQL, PL/Python,
-HTTP and model loading. Logprob confidence. CSV: `live_runs.csv`.
+HTTP and model loading. Logprob confidence. The original measurements are retained below; `live_runs.csv` contains the
+December 7 measurements.
 
 | config | what | wall time | per row | small / large calls | Tier 1 / 2 / 3 decided | F1 | accuracy | est. cost vs large_row |
 |---|---|---:|---:|---|---|---:|---:|---:|
@@ -140,14 +146,14 @@ they need more than our 8 GB of RAM, so Ollama keeps swapping them:
 The replayed "model time vs large-only" of 0.58 assumes each call runs at
 full speed, which is not true here. On a machine that can keep both models
 loaded (more RAM, or a GPU), we would expect the live numbers to approach
-the replayed ones, but **we did not test that**.
+the replayed ones, which motivated the second set of live experiments.
 
 **Caching works as intended.** Running the same query again took 1.6 s
 instead of 1,913 s, with no model calls, and returned identical answers.
 
 **Batching helps wall time only for the cascade, and it hurts accuracy.**
 
-![Batching](../experiments/results/figures/batching.png)
+The original batching measurements are described below.
 
 * Small model only (cache off): batch sizes 1, 4, 8, 16 took 3.6, 3.7,
   3.7, 4.1 s per row. **No speed-up.** On CPU the time is spent reading
@@ -163,8 +169,92 @@ instead of 1,913 s, with no model calls, and returned identical answers.
   kept almost twice as many rows (27 vs 14), and overall accuracy fell
   from 0.81 to 0.71. Batched prompts would need their own calibration.
 
-All live numbers come from one run on 80 rows. Expect differences of
-several percent between runs.
+These original measurements come from one run on 80 rows. Execution
+time can vary between runs.
+
+### 4.2 Second laptop (reported 16 GB RAM), December 7, 2026
+
+We ran the live experiments again on a machine with more memory to
+determine whether the full cascade could reduce query execution time and
+inference costs while maintaining classification accuracy. We evaluated
+80 test rows across the four datasets. The results are stored in
+[live_runs.csv](../experiments/results/live_runs.csv).
+
+| configuration | query execution time (s) | small / large LLM calls | F1 | accuracy | estimated cost (USD) |
+|---|---:|---|---:|---:|---:|
+| large only | 114.68 | 0 / 80 | 0.762 | 81.25% | 0.002126 |
+| full cascade (cold cache) | 43.51 | 48 / 35 | 0.754 | 81.25% | 0.001465 |
+| full cascade (warm cache) | 0.27 | 0 / 0 | 0.754 | 81.25% | 0 |
+| full cascade (batch size 8) | 34.84 | 7 / 5 | 0.657 | 71.25% | 0.000870 |
+
+Compared to directly calling the large LLM, the full cascade reduced
+query execution time by 62.1% and estimated inference costs by 31.1%.
+Both configurations achieved 81.25% classification accuracy, while the
+F1 score decreased by approximately 0.008. Precision increased from
+0.750 to 0.767 and recall decreased from 0.774 to 0.742.
+
+Tier 1 classified 32 rows, Tier 2 classified 13 rows, and Tier 3
+classified the remaining 35 rows. This reduced the number of large LLM
+calls by 56.25%. Although the full cascade made 83 LLM calls in total
+compared to 80 for the baseline, the lightweight LLM calls were cheaper
+under our assumed token prices.
+
+#### Model execution time
+
+We queried the PostgreSQL sf_llm_calls table for the large-only run
+(live-large_row-20261207-144304) and full cascade run
+(live-full_row-20261207-144459) to analyze the number of calls and
+execution time of each model.
+
+| configuration | model | calls | average seconds | total seconds |
+|---|---|---:|---:|---:|
+| large only | llama3:latest | 80 | 1.43 | 114.2 |
+| full cascade | all-minilm | 4 | 0.25 | 1.0 |
+| full cascade | llama3.2:3b | 48 | 0.38 | 18.4 |
+| full cascade | llama3:latest | 35 | 0.68 | 23.7 |
+
+The cumulative model-call time decreased from 114.2 s to 43.1 s
+(approximately 62.3%). This measurement is separate from the wall-clock
+query execution time. The four embedding calls reflect model requests,
+not the number of rows evaluated by Tier 1; text embeddings were already
+stored in PostgreSQL.
+
+#### Caching and batching
+
+By storing previously computed classifications, the answer cache reduced
+execution time from 43.51 s to 0.27 s when we ran the same query again.
+There were no additional model calls and the classification metrics
+remained unchanged.
+
+| small LLM batch size | query execution time (s) | accuracy |
+|---|---:|---:|
+| 1 | 93.21 | 75.00% |
+| 4 | 25.21 | 66.25% |
+| 8 | 24.81 | 60.00% |
+| 16 | 25.93 | 55.00% |
+
+Batching helped reduce execution time on the second machine, but
+classification accuracy decreased as batch size increased. The full
+batched cascade reduced execution time by approximately 20% compared
+to the row-by-row cascade, but F1 decreased from 0.754 to 0.657.
+This suggests that confidence thresholds calibrated on individual
+texts may not transfer well to prompts containing several text values.
+
+#### Comparison across machines
+
+| machine | large only (s) | full cascade (s) | change in query execution time |
+|---|---:|---:|---:|
+| original 8 GB CPU laptop | 1452 | 1913 | 32% longer |
+| second laptop (reported 16 GB RAM) | 114.68 | 43.51 | 62.1% shorter |
+
+The results suggest that the hardware environment affects the efficiency
+of semantic filtering in PostgreSQL. We suspect that model loading and
+unloading contributed to the increased execution time on the original
+machine. The second machine achieved substantial execution time savings
+with comparable classification performance. However, we have not
+documented its CPU, GPU, Ollama settings, or verified simultaneous model
+residency, so we cannot conclude that RAM alone caused the difference.
+Each live configuration was measured once on an 80-row sample.
 
 ## 5. Query planner and `COST 10000`
 
@@ -203,9 +293,11 @@ PostgreSQL invoked `sem_filter`, read from `sf_decisions`. Plans are in
 * **Small samples.** 100 dev and 200 test rows per dataset. Thresholds fit
   on 100 rows are noisy; differences of 0.01-0.02 F1 between plans are
   within noise.
-* **One machine, CPU only.** All timings come from one laptop. With a GPU
-  the large model would be much faster and the time ratios would change.
-* **Made-up prices.** The cost column uses assumed per-token prices. The
+* **Hardware differences.** The original machine was CPU-only with 8 GB RAM.
+  The second laptop reportedly has 16 GB RAM, but its other hardware and
+  Ollama settings have not been documented. We cannot isolate the effect
+  of RAM, and live timings are based on single runs.
+* **Estimated inference costs.** The cost column uses assumed per-token prices. The
   model-time column is measured, but only on our hardware.
 * **Replay ignores overhead.** Replayed "model time" is just the time
   Ollama reported for generation. The live runs include database, HTTP and
@@ -220,4 +312,4 @@ PostgreSQL invoked `sem_filter`, read from `sf_decisions`. Plans are in
   Batched prompts are a different prompt and can give different answers
   from single prompts (section 4).
 * **Not tested:** concurrent sessions calling `sem_filter` at the same
-  time, very large tables, other embedding models, and GPU inference.
+  time, very large tables, other embedding models, and controlled GPU inference comparisons.
