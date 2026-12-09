@@ -195,6 +195,83 @@ python experiments/run_all.py           # the real thing (about a day on our CPU
 Every long step is resumable: stop it and run it again, and finished work is
 kept. See [docs/experiments.md](docs/experiments.md) for each step.
 
+## LOTUS baseline (optional)
+
+`experiments/lotus_baseline.py` runs [LOTUS](https://github.com/lotus-data/lotus)'s
+`sem_filter` cascade on our 800 test rows, with the same predicates and the
+same Ollama models, so we can compare it with our cascade. LOTUS has many
+dependencies, so it gets its own venv and is not part of `requirements.txt`.
+
+Steps on a Mac (this assumes the repo, Ollama with `llama3:latest`,
+`llama3.2:3b` and `all-minilm`, and Docker already work for you; Docker is
+not needed for this part):
+
+1. Get the latest code:
+   ```bash
+   cd cmsc724-semfiltering
+   git checkout main
+   git pull
+   ```
+2. Make a separate venv. LOTUS needs Python **3.10, 3.11 or 3.12**
+   (`brew install python@3.12` if you don't have one):
+   ```bash
+   python3.12 -m venv lotus-env
+   source lotus-env/bin/activate
+   pip install -r requirements-lotus.txt
+   ```
+3. Make sure the Ollama app is running (llama icon in the menu bar).
+4. Smoke test (20 rows, a few minutes):
+   ```bash
+   python experiments/lotus_baseline.py --datasets sms_spam --limit 20
+   ```
+   Red `Provider List: https://docs.litellm.ai/...` lines and "No pricing
+   information" warnings are normal (LiteLLM has no prices for local models).
+   It is working if it ends with a line like
+   `F1 0.xxx  accuracy 0.xxx  helper resolved N  large resolved M  thresholds ...`
+   and then `wrote experiments/results/lotus_baseline.csv ...`.
+   If it prints `SKIPPED`, stop and go to step 7.
+5. Full runs (all 4 datasets, 800 rows). Expect roughly 10-20 minutes each on
+   an M1 Pro (an estimate; on our 8 GB Windows laptop, CPU only, the 20-row
+   smoke test alone took 17 minutes):
+   ```bash
+   python experiments/lotus_baseline.py                    # helper-model proxy (main result)
+   python experiments/lotus_baseline.py --proxy embedding  # optional: embedding proxy
+   ```
+   The embedding run is expected to print `SKIPPED` for ag_news, emotion and
+   sms_spam and only run imdb (see the notes below). That is fine: commit
+   the results anyway.
+6. Commit **only** the two result files, to a new branch (not `main`):
+   ```bash
+   git checkout -b lotus-baseline
+   git add experiments/results/lotus_baseline.csv experiments/logs/lotus_baseline.jsonl
+   git commit -m "Add LOTUS baseline results"
+   git push -u origin lotus-baseline
+   ```
+7. If anything fails, don't try to fix it. Send Harsh the full error
+   message (copy everything from the command to the end of the output).
+
+Notes on how the baseline is set up:
+
+* LiteLLM's built-in Ollama providers refuse the `logprobs` option, which
+  LOTUS's cascade needs. So the script talks to Ollama's OpenAI-compatible
+  endpoint (`http://localhost:11434/v1`), which does return log-probs. The
+  script checks this before each run and stops with a clear message if they
+  are missing.
+* LOTUS 1.2.4's embedding proxy pairs each similarity score with the wrong
+  row (it uses the scores in similarity order, not row order). The script
+  pre-sorts the rows so scores and rows line up, checks that they do, and
+  skips the run with a message if not.
+* LOTUS's sampler also takes the square root of each similarity score, so
+  any negative score crashes it. With `all-minilm`, 27 ag_news, 23 emotion
+  and 58 sms_spam test rows have negative similarity to their instruction,
+  so the embedding proxy can only run on imdb. The script skips the other
+  three and writes the reason to the log.
+* LOTUS learns its thresholds by asking the large model about a 10% sample.
+  Those calls are extra large-model calls (`threshold_sample_rows` in the CSV).
+* Texts are cut to 1500 characters, the same as our `sem_filter`.
+* In embedding-proxy rows of the CSV, `resolved_by_helper` (LOTUS's name)
+  means "resolved by the embedding scores"; no helper model is called.
+
 ## Limitations
 
 See [docs/results.md](docs/results.md#limitations) for the full list. In
