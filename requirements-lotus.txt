@@ -1,0 +1,3 @@
+# Only for experiments/lotus_baseline.py. Install into a SEPARATE venv
+# (LOTUS needs Python 3.10-3.12 and pulls in torch, faiss, litellm, ...).
+lotus-ai==1.2.4
