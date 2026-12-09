@@ -22,7 +22,7 @@ ones are not sure.
    * [Replayed ablations (800 test rows)](#replayed-ablations-800-test-rows)
    * [Live SQL runs on two machines](#live-sql-runs-on-two-machines)
    * [Query planner and `COST 10000`](#query-planner-and-cost-10000)
-   * [LOTUS baseline](#lotus-baseline-status)
+   * [LOTUS baseline](#lotus-baseline)
 3. [Where the results are](#where-the-results-are)
 4. [Repository layout](#repository-layout)
 5. [Setup](#setup-windows-powershell)
@@ -145,33 +145,53 @@ LIVE, 40 SMS Spam rows, 8 GB laptop:
 
 Details: [docs/results.md §5](docs/results.md#5-query-planner-and-cost-10000).
 
-### LOTUS baseline (status)
+### LOTUS baseline
 
 `experiments/lotus_baseline.py` runs
-[LOTUS](https://github.com/lotus-data/lotus)'s `sem_filter` cascade on
-the same rows, predicates and Ollama models. So far only smoke tests have
-been run, on the 8 GB laptop:
+[LOTUS](https://github.com/lotus-data/lotus) 1.2.4's `sem_filter` cascade
+(helper model `llama3.2:3b` as proxy, `llama3:latest` as oracle) on the
+same 800 test rows and predicates. Run on the MacBook on December 9, 2026.
+F1 per dataset:
 
-| proxy | dataset | rows | F1 | accuracy | resolved by helper / large | time |
-|---|---|---:|---:|---:|---|---:|
-| helper model (`llama3.2:3b`) | sms_spam | 20 | 0.667 | 0.70 | 1 / 19 | 1,010 s |
-| embedding (`all-minilm`) | imdb | 10 | 1.000 | 1.00 | 0 / 10 | 817 s |
-| embedding (`all-minilm`) | sms_spam | – | skipped: negative similarity scores | | | |
+| dataset | our large only | our full cascade | LOTUS cascade | LOTUS: rows sent to large | our full cascade: rows sent to large |
+|---|---:|---:|---:|---:|---:|
+| imdb | 0.872 | 0.850 | **0.894** | 140 / 200 | 144 / 200 |
+| ag_news | 0.893 | 0.875 | **0.943** | 180 / 200 | 35 / 200 |
+| emotion | 0.474 | 0.492 | **0.513** | 184 / 200 | 98 / 200 |
+| sms_spam | **0.806** | 0.787 | 0.607 | 172 / 200 | 44 / 200 |
+| **all 800** | **0.779** | 0.765 | 0.745 | 676 / 800 (+80 sample) | 321 / 800 |
 
-These are far too small to compare with our cascade. The full 800-row run
-is planned on the MacBook (see
-[Running the LOTUS baseline](#running-the-lotus-baseline)). The smoke-test
-files are in
+* **Overall our cascade has higher F1 (0.765 vs 0.745) while sending far
+  fewer rows to the large model** (40% vs 85%, plus LOTUS's 80 extra
+  large-model calls to learn its thresholds). LOTUS also runs the helper
+  model on every row.
+* LOTUS is better on imdb, ag_news and emotion, but much worse on sms_spam
+  (F1 0.607, 73 false positives). LOTUS uses its own prompt, so its large
+  model answers differ from ours; its ag_news F1 (0.943) is even above our
+  large-only baseline (0.893).
+* LOTUS took 1,197 s for 800 rows on the MacBook (1.5 s per row). Our
+  live full cascade on the same machine took 0.54 s per row and large-only
+  1.43 s per row (80-row slice, so only a rough comparison).
+* The LOTUS embedding proxy could only run on imdb (F1 0.882, but its
+  learned threshold sent all 200 rows to the large model); the other three
+  datasets were skipped because LOTUS takes the square root of negative
+  similarity scores.
+* Caveat: our numbers are REPLAYED from answers collected on the 8 GB
+  laptop; LOTUS's are a live run on the MacBook.
+
+Details: [docs/results.md §6](docs/results.md#6-lotus-baseline). Earlier
+smoke tests from the 8 GB laptop are in
 [`experiments/results/machines/laptop_8gb_cpu/`](experiments/results/machines/laptop_8gb_cpu/).
 
 ## Where the results are
 
 | path | contents |
 |---|---|
-| `experiments/results/*.csv`, `thresholds.json` | outputs of the latest run of each script (currently: calibration and live runs from the MacBook; answer collection, replay and planner from the 8 GB laptop) |
+| `experiments/results/*.csv`, `thresholds.json` | outputs of the latest run of each script (currently: calibration, live runs and LOTUS from the MacBook; answer collection, replay and planner from the 8 GB laptop) |
+| `experiments/results/lotus_baseline.csv`, `experiments/logs/lotus_baseline.jsonl` | the LOTUS baseline (MacBook) |
 | `experiments/results/figures/` | figures drawn by `experiments/plots.py` |
 | [`experiments/results/machines/laptop_8gb_cpu/`](experiments/results/machines/laptop_8gb_cpu/) | frozen copy of the 8 GB laptop's live and calibration outputs, plus the LOTUS smoke tests |
-| [`experiments/results/machines/macbook_m1pro_16gb/`](experiments/results/machines/macbook_m1pro_16gb/) | frozen copy of the MacBook's live and calibration outputs |
+| [`experiments/results/machines/macbook_m1pro_16gb/`](experiments/results/machines/macbook_m1pro_16gb/) | frozen copy of the MacBook's live, calibration and LOTUS outputs |
 | `experiments/logs/answers.jsonl` | every saved model answer used by the replay (collected on the 8 GB laptop) |
 | `experiments/logs/live_runs.jsonl` | append-only log of every live run on both machines |
 | `prototype/results/` | results of the earlier checkpoint prototype |
@@ -305,7 +325,9 @@ is kept.
 `experiments/lotus_baseline.py` runs LOTUS's `sem_filter` cascade on our
 800 test rows, with the same predicates and the same Ollama models, so we
 can compare it with our cascade. LOTUS has many dependencies, so it gets
-its own venv and is not part of `requirements.txt`.
+its own venv and is not part of `requirements.txt`. The results above were
+produced with these steps (the full run took about 20 minutes on the
+MacBook).
 
 Steps on a Mac (this assumes the repo, Ollama with `llama3:latest`,
 `llama3.2:3b` and `all-minilm`, and Docker already work for you; Docker is
@@ -387,7 +409,7 @@ Notes on how the baseline is set up:
 | checkpoint | `prototype/`: first embedding, classifier and cascade scripts (kept for reference) |
 | up to Dec 6 | `sem_filter` / `sem_filter_batch` as PL/Python SQL functions; data loader for four labeled datasets; answer collection and calibration; replayed ablations, live SQL runs and planner experiments; figures and `run_all.py`; pytest tests with a fake LLM; architecture / experiments / results docs. All runs on the 8 GB laptop |
 | Dec 7 | calibration and live experiments rerun on the MacBook (M1 Pro, 16 GB); results and per-model timings documented |
-| Dec 9 | LOTUS `sem_filter` baseline script; smoke tests on the 8 GB laptop; per-machine result folders so both machines' results are kept |
+| Dec 9 | LOTUS `sem_filter` baseline script; smoke tests on the 8 GB laptop and the full 800-row LOTUS run on the MacBook; per-machine result folders so both machines' results are kept |
 
 ## Limitations
 
@@ -404,4 +426,5 @@ short:
   negations.
 * The large model itself is weak on the Emotion predicate (F1 0.47), so
   the cascade cannot do better than that there.
-* The LOTUS baseline has only been smoke-tested so far.
+* The LOTUS comparison mixes replayed numbers (ours, 8 GB laptop answers)
+  with a live run (LOTUS, MacBook), and LOTUS uses its own prompts.

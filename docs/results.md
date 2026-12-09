@@ -300,24 +300,75 @@ PostgreSQL invoked `sem_filter`, read from `sf_decisions`. Plans are in
   specially (as in the "predicate migration" line of work); stock
   PostgreSQL does not.
 
-## 6. LOTUS baseline (smoke tests only)
+## 6. LOTUS baseline
 
-`experiments/lotus_baseline.py` (see the README) runs LOTUS 1.2.4's
-`sem_filter` cascade on the same rows and models. So far it has only been
-smoke-tested on the 8 GB laptop
-([files](../experiments/results/machines/laptop_8gb_cpu/)):
+`experiments/lotus_baseline.py` (see the README for how to run it) runs
+LOTUS 1.2.4's `sem_filter` cascade on the same 800 test rows, predicates
+and Ollama models: `llama3.2:3b` as LOTUS's helper (proxy) model and
+`llama3:latest` as its oracle. LOTUS learns its thresholds by asking the
+large model about a 10% sample of each dataset. LIVE, MacBook, December 9,
+2026. Files: `experiments/results/lotus_baseline.csv` and
+`experiments/logs/lotus_baseline.jsonl`.
 
-| proxy | dataset | rows | F1 | accuracy | resolved by helper / large | threshold sample rows | time |
-|---|---|---:|---:|---:|---|---:|---:|
-| helper (`llama3.2:3b`) | sms_spam | 20 | 0.667 | 0.70 | 1 / 19 | 2 | 1,010 s |
-| embedding (`all-minilm`) | imdb | 10 | 1.000 | 1.00 | 0 / 10 | 1 | 817 s |
-| embedding (`all-minilm`) | sms_spam | 5 | – | – | skipped | – | – |
+### 6.1 Helper-model proxy (main result)
 
-The learned thresholds were 1.0 / 0, so LOTUS sent almost every row to the
-large model. The sms_spam embedding run was skipped because some similarity
-scores are negative and LOTUS takes their square root. These runs are too
-small to compare with our cascade; the full 800-row run is planned on the
-MacBook.
+| dataset | F1 | accuracy | precision | recall | resolved by helper / large | threshold sample rows | learned pos. threshold | time |
+|---|---:|---:|---:|---:|---|---:|---:|---:|
+| imdb | 0.894 | 0.900 | 0.955 | 0.840 | 60 / 140 | 20 | 0.70 | 545 s |
+| ag_news | 0.943 | 0.965 | 0.921 | 0.967 | 20 / 180 | 20 | 0.90 | 155 s |
+| emotion | 0.513 | 0.725 | 0.674 | 0.414 | 16 / 184 | 20 | 0.92 | 271 s |
+| sms_spam | 0.607 | 0.625 | 0.443 | 0.967 | 28 / 172 | 20 | 0.86 | 227 s |
+| **all 800** | **0.745** | **0.804** | 0.705 | 0.790 | 124 / 676 | 80 | – | 1,197 s |
+
+### 6.2 Compared with our cascade (REPLAYED, logprob confidence)
+
+| dataset | our large only | our full cascade | LOTUS cascade | LOTUS: rows sent to large | our full cascade: rows sent to large |
+|---|---:|---:|---:|---:|---:|
+| imdb | 0.872 | 0.850 | **0.894** | 140 / 200 | 144 / 200 |
+| ag_news | 0.893 | 0.875 | **0.943** | 180 / 200 | 35 / 200 |
+| emotion | 0.474 | 0.492 | **0.513** | 184 / 200 | 98 / 200 |
+| sms_spam | **0.806** | 0.787 | 0.607 | 172 / 200 | 44 / 200 |
+| **all 800** | **0.779** | 0.765 | 0.745 | 676 / 800 (+80 sample) | 321 / 800 |
+
+* **Our full cascade has higher overall F1 (0.765 vs 0.745) and accuracy
+  (0.836 vs 0.804) while sending 40% of rows to the large model instead of
+  85%.** Counting LOTUS's 80 threshold-sample calls, LOTUS made 756
+  large-model calls for 800 rows against our 321, and it also ran the
+  helper model on every row (we run the small model only on the 435 rows
+  Tier 1 cannot decide).
+* LOTUS beats our cascade (and even our large-only baseline) on imdb,
+  ag_news and emotion. LOTUS formats the prompt its own way (the predicate
+  becomes an instruction such as "The news article {text} is about
+  sports."), so its large model gives different answers from ours; this
+  difference is about prompts, not about the cascade.
+* On sms_spam LOTUS is much worse (F1 0.607): it labelled 73 of 140
+  legitimate messages as spam. Our large model with our prompt made 20
+  such mistakes.
+* LOTUS's learned thresholds keep few rows at the helper (8-30% per
+  dataset), so it saves little large-model work on these datasets, which
+  matches its wall time: 1.5 s per row on the MacBook vs 1.43 s per row for
+  our live large-only run and 0.54 s per row for our live full cascade
+  (section 4.2; that was an 80-row slice, so this is only a rough
+  comparison).
+* Our numbers are REPLAYED from answers collected on the 8 GB laptop;
+  LOTUS's are from a live run on the MacBook. Rows, predicates and models
+  are the same.
+
+### 6.3 Embedding proxy
+
+LOTUS's embedding proxy (`all-minilm`) ran only on imdb: F1 0.882,
+accuracy 0.89, but its learned threshold (1.0) sent all 200 rows to the
+large model, so the proxy did no work (283 s). ag_news, emotion and
+sms_spam were skipped because some similarity scores are negative and
+LOTUS 1.2.4 takes their square root (NaN). The script also works around a
+LOTUS bug that pairs embedding scores with the wrong rows (see the README).
+
+### 6.4 Smoke tests on the 8 GB laptop
+
+Before the full run, two small smoke tests ran on the 8 GB laptop (files
+in `experiments/results/machines/laptop_8gb_cpu/`): the helper proxy on
+20 sms_spam rows (F1 0.667, 1,010 s; the same 20 rows took 27 s on the
+MacBook) and the embedding proxy on 10 imdb rows (F1 1.0, 817 s).
 
 ## Limitations
 
@@ -342,5 +393,7 @@ MacBook.
 * **Fixed prompts.** We tried one prompt per method and did not tune them.
   Batched prompts are a different prompt and can give different answers
   from single prompts (section 4).
+* **LOTUS comparison.** LOTUS uses its own prompts, and its numbers are
+  live (MacBook) while ours are replayed (8 GB laptop answers).
 * **Not tested:** concurrent sessions calling `sem_filter` at the same
   time, very large tables, other embedding models, and controlled GPU inference comparisons.
