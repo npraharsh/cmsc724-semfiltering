@@ -6,9 +6,19 @@ smaller slice). [experiments.md](experiments.md) explains both. The CSVs
 are in `experiments/results/` and the figures in
 `experiments/results/figures/`.
 
-Original setup: Windows 10 laptop, Intel i5-8250U (4 cores), 8 GB RAM, no GPU used,
-Ollama 0.40.21. `llama3.2:3b` took about 6 s per call, `llama3:latest`
-about 22 s on short texts and about 50 s on IMDB reviews.
+Two machines were used:
+
+* **8 GB laptop** (all REPLAYED results, the planner experiments and the
+  first LIVE runs): Windows 10, Intel i5-8250U (4 cores), 8 GB RAM, no GPU
+  used, Ollama 0.40.21. `llama3.2:3b` took about 6 s per call,
+  `llama3:latest` about 22 s on short texts and about 50 s on IMDB reviews.
+* **MacBook** (calibration and LIVE runs repeated on December 7, 2026):
+  MacBook Pro, Apple M1 Pro, 16 GB RAM.
+
+Each machine's live and calibration outputs are kept in
+`experiments/results/machines/` ([README](../experiments/results/machines/README.md)).
+The calibration on the two machines differs only in the 5th-6th decimal of
+the embedding scores, so sections 1 and 2 hold for both.
 
 ## 1. Tier 1: embeddings alone
 
@@ -115,14 +125,14 @@ What we take from this:
 ## 4. LIVE: the real SQL function (80-row slice)
 
 We evaluated query execution on two laptops. The original results are
-retained below, followed by the December 7 experiments on the second machine.
+retained below, followed by the December 7 experiments on the MacBook.
 
 ### 4.1 Original 8 GB laptop
 
 LIVE: real `SELECT ... sem_filter(...)` queries on the first 20 test rows
 of each dataset (80 rows). Wall-clock time includes PostgreSQL, PL/Python,
-HTTP and model loading. Logprob confidence. The original measurements are retained below; `live_runs.csv` contains the
-December 7 measurements.
+HTTP and model loading. Logprob confidence. Files:
+[`machines/laptop_8gb_cpu/live_runs.csv`](../experiments/results/machines/laptop_8gb_cpu/live_runs.csv).
 
 | config | what | wall time | per row | small / large calls | Tier 1 / 2 / 3 decided | F1 | accuracy | est. cost vs large_row |
 |---|---|---:|---:|---|---|---:|---:|---:|
@@ -172,13 +182,14 @@ The original batching measurements are described below.
 These original measurements come from one run on 80 rows. Execution
 time can vary between runs.
 
-### 4.2 Second laptop (reported 16 GB RAM), December 7, 2026
+### 4.2 MacBook (M1 Pro, 16 GB RAM), December 7, 2026
 
 We ran the live experiments again on a machine with more memory to
 determine whether the full cascade could reduce query execution time and
 inference costs while maintaining classification accuracy. We evaluated
 80 test rows across the four datasets. The results are stored in
-[live_runs.csv](../experiments/results/live_runs.csv).
+[`machines/macbook_m1pro_16gb/live_runs.csv`](../experiments/results/machines/macbook_m1pro_16gb/live_runs.csv)
+(also the current top-level `live_runs.csv`).
 
 | configuration | query execution time (s) | small / large LLM calls | F1 | accuracy | estimated cost (USD) |
 |---|---:|---|---:|---:|---:|
@@ -233,7 +244,7 @@ remained unchanged.
 | 8 | 24.81 | 60.00% |
 | 16 | 25.93 | 55.00% |
 
-Batching helped reduce execution time on the second machine, but
+Batching helped reduce execution time on the MacBook, but
 classification accuracy decreased as batch size increased. The full
 batched cascade reduced execution time by approximately 20% compared
 to the row-by-row cascade, but F1 decreased from 0.754 to 0.657.
@@ -245,15 +256,16 @@ texts may not transfer well to prompts containing several text values.
 | machine | large only (s) | full cascade (s) | change in query execution time |
 |---|---:|---:|---:|
 | original 8 GB CPU laptop | 1452 | 1913 | 32% longer |
-| second laptop (reported 16 GB RAM) | 114.68 | 43.51 | 62.1% shorter |
+| MacBook (M1 Pro, 16 GB RAM) | 114.68 | 43.51 | 62.1% shorter |
 
 The results suggest that the hardware environment affects the efficiency
 of semantic filtering in PostgreSQL. We suspect that model loading and
 unloading contributed to the increased execution time on the original
-machine. The second machine achieved substantial execution time savings
-with comparable classification performance. However, we have not
-documented its CPU, GPU, Ollama settings, or verified simultaneous model
-residency, so we cannot conclude that RAM alone caused the difference.
+machine. The MacBook achieved substantial execution time savings
+with comparable classification performance. However, we did not record
+its Ollama settings, whether Ollama used the M1 Pro's GPU (it normally
+does on Apple Silicon), or whether both models stayed loaded, so we cannot
+conclude that RAM alone caused the difference.
 Each live configuration was measured once on an 80-row sample.
 
 ## 5. Query planner and `COST 10000`
@@ -288,15 +300,34 @@ PostgreSQL invoked `sem_filter`, read from `sf_decisions`. Plans are in
   specially (as in the "predicate migration" line of work); stock
   PostgreSQL does not.
 
+## 6. LOTUS baseline (smoke tests only)
+
+`experiments/lotus_baseline.py` (see the README) runs LOTUS 1.2.4's
+`sem_filter` cascade on the same rows and models. So far it has only been
+smoke-tested on the 8 GB laptop
+([files](../experiments/results/machines/laptop_8gb_cpu/)):
+
+| proxy | dataset | rows | F1 | accuracy | resolved by helper / large | threshold sample rows | time |
+|---|---|---:|---:|---:|---|---:|---:|
+| helper (`llama3.2:3b`) | sms_spam | 20 | 0.667 | 0.70 | 1 / 19 | 2 | 1,010 s |
+| embedding (`all-minilm`) | imdb | 10 | 1.000 | 1.00 | 0 / 10 | 1 | 817 s |
+| embedding (`all-minilm`) | sms_spam | 5 | – | – | skipped | – | – |
+
+The learned thresholds were 1.0 / 0, so LOTUS sent almost every row to the
+large model. The sms_spam embedding run was skipped because some similarity
+scores are negative and LOTUS takes their square root. These runs are too
+small to compare with our cascade; the full 800-row run is planned on the
+MacBook.
+
 ## Limitations
 
 * **Small samples.** 100 dev and 200 test rows per dataset. Thresholds fit
   on 100 rows are noisy; differences of 0.01-0.02 F1 between plans are
   within noise.
-* **Hardware differences.** The original machine was CPU-only with 8 GB RAM.
-  The second laptop reportedly has 16 GB RAM, but its other hardware and
-  Ollama settings have not been documented. We cannot isolate the effect
-  of RAM, and live timings are based on single runs.
+* **Hardware differences.** The 8 GB laptop was CPU-only. The MacBook
+  (M1 Pro, 16 GB) differs in CPU, memory and possibly GPU use by Ollama,
+  which we did not record. We cannot isolate the effect of RAM, and live
+  timings are based on single runs.
 * **Estimated inference costs.** The cost column uses assumed per-token prices. The
   model-time column is measured, but only on our hardware.
 * **Replay ignores overhead.** Replayed "model time" is just the time

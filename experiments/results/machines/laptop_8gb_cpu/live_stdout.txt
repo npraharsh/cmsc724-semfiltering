@@ -1,0 +1,2 @@
+﻿live slice: 80 test rows (20 per dataset x 4 datasets)
+running end_to_end large_row {'tiers': 'large', 'cache_namespace': 'e2e-large-n20'}

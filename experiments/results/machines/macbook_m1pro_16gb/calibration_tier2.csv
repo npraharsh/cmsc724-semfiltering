@@ -1,0 +1,17 @@
+dataset,method,split,rows,small_accuracy,mean_confidence,ece,target_accuracy,threshold,kept_fraction,kept_accuracy
+imdb,logprob,dev,100,0.69,0.755963,0.087321,0.9,0.948295,0.1,0.9
+imdb,logprob,test,200,0.7,0.762875,0.087271,0.9,0.948295,0.14,0.928571
+imdb,verbalized,dev,100,0.76,0.798,0.088,0.9,1.01,0.0,
+imdb,verbalized,test,200,0.755,0.80525,0.08525,0.9,1.01,0.0,
+ag_news,logprob,dev,100,0.72,0.941297,0.221297,0.9,0.989736,0.61,0.901639
+ag_news,logprob,test,200,0.785,0.952598,0.175663,0.9,0.989736,0.6,0.958333
+ag_news,verbalized,dev,100,0.69,0.831,0.141,0.9,0.9,0.28,0.928571
+ag_news,verbalized,test,200,0.725,0.83,0.105,0.9,0.9,0.28,0.982143
+emotion,logprob,dev,100,0.71,0.902888,0.192888,0.9,0.975604,0.33,0.909091
+emotion,logprob,test,200,0.695,0.877841,0.182841,0.9,0.975604,0.355,0.873239
+emotion,verbalized,dev,100,0.7,0.794,0.094,0.9,1.01,0.0,
+emotion,verbalized,test,200,0.685,0.797,0.112,0.9,1.01,0.0,
+sms_spam,logprob,dev,100,0.74,0.735901,0.092719,0.9,0.761694,0.51,0.901961
+sms_spam,logprob,test,200,0.625,0.716862,0.091862,0.9,0.761694,0.47,0.723404
+sms_spam,verbalized,dev,100,0.7,0.7685,0.1245,0.9,0.95,0.05,1.0
+sms_spam,verbalized,test,200,0.68,0.777,0.102,0.9,0.95,0.06,1.0

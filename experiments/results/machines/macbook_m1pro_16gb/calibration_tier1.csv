@@ -1,0 +1,9 @@
+dataset,score_type,target_precision,accept_threshold,reject_threshold,dev_coverage,dev_accept_rows,dev_reject_rows,dev_accept_precision,dev_reject_precision,test_coverage,test_precision,chosen
+imdb,raw,0.95,,,0.0,0,0,,,0.0,,False
+imdb,contrastive,0.95,0.026631,,0.21,21,0,0.952381,,0.22,0.795455,True
+ag_news,raw,0.95,,-0.016825,0.06,0,6,,1.0,0.095,0.947368,False
+ag_news,contrastive,0.95,0.166467,0.044225,0.59,7,52,1.0,0.961538,0.71,0.943662,True
+emotion,raw,0.95,,,0.0,0,0,,,0.0,,False
+emotion,contrastive,0.95,0.077839,-0.075448,0.35,6,29,1.0,0.965517,0.31,0.903226,True
+sms_spam,raw,0.95,,0.071333,0.5,0,50,,0.96,0.49,0.969388,False
+sms_spam,contrastive,0.95,0.138826,0.017796,0.56,8,48,1.0,0.958333,0.585,0.923077,True

@@ -1,0 +1,9 @@
+source,experiment,config,run_id,mode,rows,wall_seconds,seconds_per_row,embed_calls,small_calls,large_calls,llm_seconds,est_cost_usd,decided_tier1,decided_tier2,decided_tier3,decisions_using_cache,setting_tiers,setting_cache_namespace,tp,fp,tn,fn,precision,recall,f1,accuracy,n,setting_use_cache,setting_batch_size,setting_timeout
+live,end_to_end,large_row,live-large_row-20261206-011943,row,80,1451.779784,18.147247,0,0,80,1449.057651,0.002126,0,0,80,0,large,e2e-large-n20,24,9,40,7,0.727273,0.774194,0.75,0.8,80,,,
+live,end_to_end,full_row,live-full_row-20261206-032203,row,80,1912.534177,23.906677,0,48,34,1910.618196,0.001448,32,14,34,0,full,e2e-full-n20-20261206032158,23,7,42,8,0.766667,0.741935,0.754098,0.8125,80,,,
+live,cache,full_row_warm,live-full_row_warm-20261206-035400,row,80,1.58419,0.019802,0,0,0,0,0,32,14,34,48,full,e2e-full-n20-20261206032158,23,7,42,8,0.766667,0.741935,0.754098,0.8125,80,,,
+live,batching,small_batch1,live-small_batch1-20261206-021910,batch,80,287.45925,3.593241,0,80,0,286.555225,0.000713,0,80,0,0,small,,18,8,41,13,0.692308,0.580645,0.631579,0.7375,80,off,1,
+live,batching,small_batch4,live-small_batch4-20261206-022402,batch,80,296.693297,3.708666,0,20,0,295.805636,0.000522,0,80,0,0,small,,24,24,25,7,0.5,0.774194,0.607595,0.6125,80,off,4,
+live,batching,small_batch8,live-small_batch8-20261206-022903,batch,80,298.457169,3.730715,0,12,0,297.845547,0.000479,0,80,0,0,small,,24,25,24,7,0.489796,0.774194,0.6,0.6,80,off,8,
+live,batching,small_batch16,live-small_batch16-20261206-023406,batch,80,331.976604,4.149708,0,8,0,331.345824,0.000458,0,80,0,0,small,,24,29,20,7,0.45283,0.774194,0.571429,0.55,80,off,16,
+live,batching,full_batch8,live-full_batch8-20261206-035406,batch,80,1076.898351,13.461229,0,7,5,1075.452967,0.000879,32,27,21,0,full,batch-full-n20-20261206032158,22,14,35,9,0.611111,0.709677,0.656716,0.7125,80,,8,1800

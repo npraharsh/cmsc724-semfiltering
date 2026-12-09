@@ -1,0 +1,3 @@
+source,lotus_version,proxy,dataset,rows,tp,fp,tn,fn,precision,recall,f1,accuracy,resolved_by_helper,resolved_by_large,threshold_sample_rows,pos_threshold,neg_threshold,seconds,logged_at
+lotus,1.2.4,embedding,imdb,10,2,0,8,0,1.0,1.0,1.0,1.0,0,10,1,1.0,0,816.5626484001987,2026-12-09 17:08:12
+lotus,1.2.4,helper,sms_spam,20,6,6,8,0,0.5,1.0,0.6666666666666666,0.7,1,19,2,1.0,0,1010.1760058999062,2026-12-09 16:48:55

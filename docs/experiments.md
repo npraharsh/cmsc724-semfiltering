@@ -135,6 +135,16 @@ back, so the real function is never left modified.
 Draws the PNGs in `experiments/results/figures/` from the CSVs. A figure is
 skipped if its CSV does not exist yet.
 
+## Results from more than one machine
+
+The scripts always write to the same files in `experiments/results/`, so a
+rerun on another machine overwrites them. Answer collection, replay and the
+planner experiments ran on the 8 GB laptop; calibration and the live runs
+were repeated on a MacBook (M1 Pro, 16 GB) on December 7, 2026. A frozen
+copy of each machine's live and calibration outputs is kept in
+`experiments/results/machines/` (see its README). Copy your outputs there
+before rerunning if you want to keep them.
+
 ## Running everything
 
 ```powershell

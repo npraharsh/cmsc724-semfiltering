@@ -1,0 +1,38 @@
+{
+  "imdb": {
+    "predicate": "The review expresses a positive opinion of the movie.",
+    "negated_predicate": "The review expresses a negative opinion of the movie.",
+    "score_type": "contrastive",
+    "accept": 0.026631348770904117,
+    "reject": null,
+    "small_logprob": 0.9482953209699749,
+    "small_verbalized": 1.01
+  },
+  "ag_news": {
+    "predicate": "The news article is about sports.",
+    "negated_predicate": "The news article is about politics.",
+    "score_type": "contrastive",
+    "accept": 0.16646730927354714,
+    "reject": 0.044224952848001764,
+    "small_logprob": 0.9897361251130035,
+    "small_verbalized": 0.9
+  },
+  "emotion": {
+    "predicate": "The writer is expressing joy or happiness.",
+    "negated_predicate": "The writer is expressing despair.",
+    "score_type": "contrastive",
+    "accept": 0.07783906212145852,
+    "reject": -0.07544846534459115,
+    "small_logprob": 0.9756043659673042,
+    "small_verbalized": 1.01
+  },
+  "sms_spam": {
+    "predicate": "The message is spam, such as an advertisement, prize offer, or scam.",
+    "negated_predicate": "The message is legitimate, such as a genuine communication or important information.",
+    "score_type": "contrastive",
+    "accept": 0.1388261900906932,
+    "reject": 0.017796498915767955,
+    "small_logprob": 0.7616943930194863,
+    "small_verbalized": 0.95
+  }
+}
